@@ -982,15 +982,15 @@ class TestMCPRegistration:
     """Verify that the MCP server has tools registered."""
 
     def test_tools_registered(self):
-        """The FastMCP server should have at least 50 tools registered."""
+        """The FastMCP server should have at least 75 tools registered."""
         # FastMCP stores tools in _tool_manager
         tool_manager = getattr(mcp_mod.mcp, "_tool_manager", None)
         if tool_manager is None:
             pytest.skip("Cannot inspect FastMCP tool manager in this version")
 
         tools = tool_manager.list_tools()
-        assert len(tools) >= 50, (
-            f"Expected at least 50 tools, found {len(tools)}"
+        assert len(tools) >= 75, (
+            f"Expected at least 75 tools, found {len(tools)}"
         )
 
     def test_mcp_server_name(self):
