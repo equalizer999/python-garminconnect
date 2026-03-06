@@ -90,6 +90,163 @@ python3 -m pip install --upgrade pip
 python3 -m pip install garminconnect
 ```
 
+## 🤖 MCP Server (AI Integration)
+
+The package includes a built-in [Model Context Protocol (MCP)](https://modelcontextprotocol.io/)
+server that exposes **all** Garmin Connect API calls as MCP tools.  This lets AI
+assistants (Claude Desktop, Cursor, VS Code with Copilot, etc.) query and manage
+your Garmin Connect data directly.
+
+### Installation
+
+Install the package with the optional `mcp` extra:
+
+```bash
+pip install "garminconnect[mcp]"
+```
+
+### Quick Start
+
+**Step 1 – Choose your authentication method**
+
+*Option A – Token files (recommended for regular use)*
+
+Run `example.py` once to obtain and save OAuth tokens:
+
+```bash
+pip install "garminconnect[example]"
+python example.py   # follow the prompts; tokens are saved to ~/.garminconnect
+```
+
+*Option B – Email + password (no pre-existing tokens needed)*
+
+Pass credentials directly on the command line (see §CLI arguments below).
+This is the simplest option when embedding credentials in an MCP client
+configuration file.
+
+**Step 2 – Start the MCP server**
+
+```bash
+# Token-file auth (default path ~/.garminconnect):
+garminconnect-mcp
+
+# Explicit token-store path:
+garminconnect-mcp --tokenstore /path/to/.garminconnect
+
+# Email + password (tokens are created automatically on first login):
+garminconnect-mcp --email user@example.com --password secret
+
+# python -m also works:
+python -m garminconnect.mcp_server --email user@example.com --password secret
+```
+
+**Step 3 – Configure your MCP client**
+
+Add the server to your MCP client's configuration file.
+
+**Claude Desktop** – `~/Library/Application Support/Claude/claude_desktop_config.json`
+(macOS) or `%APPDATA%\Claude\claude_desktop_config.json` (Windows):
+
+```json
+{
+  "mcpServers": {
+    "garmin": {
+      "command": "garminconnect-mcp",
+      "args": ["--email", "user@example.com", "--password", "secret"]
+    }
+  }
+}
+```
+
+Or use a stored token directory instead of passing credentials:
+
+```json
+{
+  "mcpServers": {
+    "garmin": {
+      "command": "garminconnect-mcp",
+      "args": ["--tokenstore", "/path/to/.garminconnect"]
+    }
+  }
+}
+```
+
+Or supply credentials through environment variables if you prefer not to put
+them in the config file:
+
+```json
+{
+  "mcpServers": {
+    "garmin": {
+      "command": "garminconnect-mcp",
+      "env": {
+        "GARMIN_EMAIL": "user@example.com",
+        "GARMIN_PASSWORD": "secret"
+      }
+    }
+  }
+}
+```
+
+### CLI Arguments
+
+| Argument | Description |
+|----------|-------------|
+| `--email EMAIL` | Garmin Connect account e-mail address. |
+| `--password PASSWORD` | Garmin Connect account password. |
+| `--tokenstore PATH` | Directory containing stored OAuth tokens (default: `~/.garminconnect`). |
+| `--transport {stdio,sse}` | MCP transport to use (default: `stdio`). |
+
+### Authentication
+
+Credentials are resolved in this priority order:
+
+| Priority | Source | Details |
+|----------|--------|---------|
+| 1 (highest) | **CLI arguments** | `--email` / `--password` / `--tokenstore` passed at startup. Ideal for MCP client config files. |
+| 2 | **Environment variables** | `GARMIN_EMAIL`, `GARMIN_PASSWORD`, `GARMINTOKENS`. |
+| 3 | **Token files only** | Loads from `~/.garminconnect` (or `GARMINTOKENS` path) when no email/password are available. |
+
+Once authenticated, the server reuses the same session for all subsequent tool
+calls in that process.
+
+### Available Tools (75+)
+
+The MCP server exposes the complete Garmin Connect API surface, organized into
+categories:
+
+| Category | Tools |
+|----------|-------|
+| **User & Profile** | `get_full_name`, `get_unit_system`, `get_user_profile`, `get_userprofile_settings` |
+| **Daily Summary & Steps** | `get_user_summary`, `get_stats`, `get_steps_data`, `get_floors`, `get_daily_steps`, `get_weekly_steps`, `get_weekly_stress`, `get_weekly_intensity_minutes` |
+| **Heart Rate** | `get_heart_rates` |
+| **Body & Weight** | `get_stats_and_body`, `get_body_composition`, `get_weigh_ins`, `get_daily_weigh_ins`, `add_weigh_in`, `delete_weigh_in` |
+| **Blood Pressure** | `get_blood_pressure`, `set_blood_pressure`, `delete_blood_pressure` |
+| **Body Battery** | `get_body_battery`, `get_body_battery_events` |
+| **Hydration** | `get_hydration_data`, `add_hydration_data` |
+| **Sleep & Stress** | `get_sleep_data`, `get_stress_data`, `get_all_day_stress`, `get_all_day_events`, `get_respiration_data`, `get_spo2_data`, `get_hrv_data`, `get_intensity_minutes_data`, `get_rhr_day`, `get_lifestyle_logging_data` |
+| **Fitness Metrics** | `get_max_metrics`, `get_training_readiness`, `get_morning_training_readiness`, `get_training_status`, `get_endurance_score`, `get_race_predictions`, `get_fitnessage_data`, `get_hill_score`, `get_lactate_threshold`, `get_cycling_ftp`, `get_personal_record` |
+| **Devices** | `get_devices`, `get_device_settings`, `get_primary_training_device`, `get_device_solar_data`, `get_device_alarms`, `get_device_last_used` |
+| **Activities** | `count_activities`, `get_activities`, `get_activities_fordate`, `get_activities_by_date`, `get_last_activity`, `get_activity`, `get_activity_details`, `get_activity_splits`, `get_activity_typed_splits`, `get_activity_split_summaries`, `get_activity_weather`, `get_activity_hr_in_timezones`, `get_activity_power_in_timezones`, `get_activity_exercise_sets`, `get_activity_gear`, `get_activity_types`, `set_activity_name`, `delete_activity`, `get_progress_summary_between_dates`, `create_manual_activity`, `download_activity` |
+| **Gear** | `get_gear`, `get_gear_stats`, `get_gear_defaults`, `get_gear_activities`, `add_gear_to_activity`, `remove_gear_from_activity` |
+| **Goals** | `get_goals` |
+| **Badges & Challenges** | `get_earned_badges`, `get_available_badges`, `get_in_progress_badges`, `get_adhoc_challenges`, `get_badge_challenges`, `get_available_badge_challenges`, `get_non_completed_badge_challenges`, `get_inprogress_virtual_challenges` |
+| **Workouts** | `get_workouts`, `get_workout_by_id`, `get_scheduled_workout_by_id` |
+| **Training Plans** | `get_training_plans`, `get_training_plan_by_id`, `get_adaptive_training_plan_by_id` |
+| **Menstrual & Pregnancy** | `get_menstrual_data_for_date`, `get_menstrual_calendar_data`, `get_pregnancy_summary` |
+| **Misc** | `request_reload` |
+
+### Example Prompts for AI Assistants
+
+Once the server is running you can ask your AI assistant things like:
+
+- *"How many steps did I take yesterday?"*
+- *"What was my resting heart rate this week?"*
+- *"Show me my sleep data for the last 7 days."*
+- *"List my last 5 activities."*
+- *"What is my current VO2 max?"*
+- *"How much water did I drink today?"*
+
 ## Run demo software (recommended)
 
 ```bash

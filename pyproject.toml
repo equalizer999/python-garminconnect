@@ -48,7 +48,13 @@ line_length = 88
 known_first_party = "garminconnect"
 skip_glob = ["tests/*", "test_data/*"]
 
+[project.scripts]
+garminconnect-mcp = "garminconnect.mcp_server:main"
+
 [project.optional-dependencies]
+mcp = [
+    "mcp>=1.0.0",
+]
 dev = [
     "ipython",
     "ipdb",
