@@ -107,30 +107,72 @@ pip install "garminconnect[mcp]"
 
 ### Quick Start
 
-**Step 1 – Obtain tokens** (once)
+**Step 1 – Choose your authentication method**
 
-The easiest way is to run `example.py` which saves OAuth tokens to
-`~/.garminconnect`:
+*Option A – Token files (recommended for regular use)*
+
+Run `example.py` once to obtain and save OAuth tokens:
 
 ```bash
 pip install "garminconnect[example]"
-python example.py          # follow the prompts; tokens are saved automatically
+python example.py   # follow the prompts; tokens are saved to ~/.garminconnect
 ```
+
+*Option B – Email + password (no pre-existing tokens needed)*
+
+Pass credentials directly on the command line (see §CLI arguments below).
+This is the simplest option when embedding credentials in an MCP client
+configuration file.
 
 **Step 2 – Start the MCP server**
 
 ```bash
-# Using the console-script entry point (after pip install):
+# Token-file auth (default path ~/.garminconnect):
 garminconnect-mcp
 
-# Or directly with Python:
-python -m garminconnect.mcp_server
+# Explicit token-store path:
+garminconnect-mcp --tokenstore /path/to/.garminconnect
+
+# Email + password (tokens are created automatically on first login):
+garminconnect-mcp --email user@example.com --password secret
+
+# python -m also works:
+python -m garminconnect.mcp_server --email user@example.com --password secret
 ```
 
 **Step 3 – Configure your MCP client**
 
-Add the server to your MCP client's configuration file.  Example for
-**Claude Desktop** (`~/Library/Application Support/Claude/claude_desktop_config.json`):
+Add the server to your MCP client's configuration file.
+
+**Claude Desktop** – `~/Library/Application Support/Claude/claude_desktop_config.json`
+(macOS) or `%APPDATA%\Claude\claude_desktop_config.json` (Windows):
+
+```json
+{
+  "mcpServers": {
+    "garmin": {
+      "command": "garminconnect-mcp",
+      "args": ["--email", "user@example.com", "--password", "secret"]
+    }
+  }
+}
+```
+
+Or use a stored token directory instead of passing credentials:
+
+```json
+{
+  "mcpServers": {
+    "garmin": {
+      "command": "garminconnect-mcp",
+      "args": ["--tokenstore", "/path/to/.garminconnect"]
+    }
+  }
+}
+```
+
+Or supply credentials through environment variables if you prefer not to put
+them in the config file:
 
 ```json
 {
@@ -138,21 +180,34 @@ Add the server to your MCP client's configuration file.  Example for
     "garmin": {
       "command": "garminconnect-mcp",
       "env": {
-        "GARMINTOKENS": "/path/to/.garminconnect"
+        "GARMIN_EMAIL": "user@example.com",
+        "GARMIN_PASSWORD": "secret"
       }
     }
   }
 }
 ```
 
+### CLI Arguments
+
+| Argument | Description |
+|----------|-------------|
+| `--email EMAIL` | Garmin Connect account e-mail address. |
+| `--password PASSWORD` | Garmin Connect account password. |
+| `--tokenstore PATH` | Directory containing stored OAuth tokens (default: `~/.garminconnect`). |
+| `--transport {stdio,sse}` | MCP transport to use (default: `stdio`). |
+
 ### Authentication
 
-| Method | Environment variable | Description |
-|--------|---------------------|-------------|
-| Token files (recommended) | `GARMINTOKENS` | Path to the directory that contains the OAuth tokens (default: `~/.garminconnect`). |
-| Email / password | `GARMIN_EMAIL` + `GARMIN_PASSWORD` | Used as a fallback when no tokens are found. |
+Credentials are resolved in this priority order:
 
-Once authenticated the server reuses the same session for all subsequent tool
+| Priority | Source | Details |
+|----------|--------|---------|
+| 1 (highest) | **CLI arguments** | `--email` / `--password` / `--tokenstore` passed at startup. Ideal for MCP client config files. |
+| 2 | **Environment variables** | `GARMIN_EMAIL`, `GARMIN_PASSWORD`, `GARMINTOKENS`. |
+| 3 | **Token files only** | Loads from `~/.garminconnect` (or `GARMINTOKENS` path) when no email/password are available. |
+
+Once authenticated, the server reuses the same session for all subsequent tool
 calls in that process.
 
 ### Available Tools (75+)

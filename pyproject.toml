@@ -49,7 +49,7 @@ known_first_party = "garminconnect"
 skip_glob = ["tests/*", "test_data/*"]
 
 [project.scripts]
-garminconnect-mcp = "garminconnect.mcp_server:mcp.run"
+garminconnect-mcp = "garminconnect.mcp_server:main"
 
 [project.optional-dependencies]
 mcp = [

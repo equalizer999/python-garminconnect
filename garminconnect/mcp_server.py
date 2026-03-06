@@ -5,36 +5,63 @@ allowing AI assistants to retrieve and manage Garmin fitness data.
 
 Authentication
 --------------
-Authentication is handled via stored tokens.  Set the ``GARMINTOKENS`` environment
-variable to the directory that contains your Garmin Connect token files (default:
-``~/.garminconnect``).  If no tokens are found the server falls back to email and
-password credentials supplied through ``GARMIN_EMAIL`` and ``GARMIN_PASSWORD``
-environment variables.
+Credentials are resolved in this priority order:
+
+1. **CLI arguments** - ``--email`` / ``--password`` / ``--tokenstore`` passed at
+   startup (highest priority, ideal for MCP client config files).
+2. **Environment variables** - ``GARMIN_EMAIL``, ``GARMIN_PASSWORD``,
+   ``GARMINTOKENS`` (fallback when no CLI args are given).
+3. **Token files only** - when neither email nor password are supplied the server
+   attempts to load stored OAuth tokens from the token-store path.
 
 Quick start
 -----------
-1. Obtain tokens by running the ``example.py`` script once, which saves tokens to
-   ``~/.garminconnect``.
+1. Obtain tokens by running ``example.py`` once (saves to ``~/.garminconnect``),
+   OR supply credentials directly via CLI arguments (see below).
+
 2. Start the server::
 
-       python -m garminconnect.mcp_server
-       # or, if installed as a console-script:
+       # Token-file auth (default token path):
        garminconnect-mcp
 
-3. Configure your MCP client to connect to the server.
+       # Explicit token path:
+       garminconnect-mcp --tokenstore /path/to/.garminconnect
+
+       # Email + password (no pre-existing tokens required):
+       garminconnect-mcp --email user@example.com --password secret
+
+       # python -m also works:
+       python -m garminconnect.mcp_server --email user@example.com --password secret
+
+3. Configure your MCP client to connect to the server (see the project README
+   for full examples).
+
+CLI arguments
+-------------
+``--email EMAIL``
+    Garmin Connect account e-mail address.
+``--password PASSWORD``
+    Garmin Connect account password.
+``--tokenstore PATH``
+    Directory that holds the stored OAuth tokens
+    (default: ``~/.garminconnect``).
+``--transport {stdio,sse}``
+    MCP transport to use (default: ``stdio``).
 
 Environment variables
 ---------------------
-``GARMINTOKENS``
-    Path to the directory holding the stored OAuth tokens (default: ``~/.garminconnect``).
 ``GARMIN_EMAIL``
-    Garmin Connect account e-mail address (fallback when no tokens are present).
+    E-mail address - used when ``--email`` is not provided.
 ``GARMIN_PASSWORD``
-    Garmin Connect account password (fallback when no tokens are present).
+    Password - used when ``--password`` is not provided.
+``GARMINTOKENS``
+    Token directory - used when ``--tokenstore`` is not provided
+    (default: ``~/.garminconnect``).
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import logging
 import os
@@ -55,10 +82,21 @@ mcp = FastMCP(
     "Garmin Connect",
     instructions=(
         "Access and manage your Garmin Connect fitness data. "
-        "All tools require authentication via stored tokens "
-        "(GARMINTOKENS env var) or GARMIN_EMAIL / GARMIN_PASSWORD env vars."
+        "Credentials can be supplied via --email/--password CLI args or "
+        "GARMIN_EMAIL/GARMIN_PASSWORD environment variables."
     ),
 )
+
+# ---------------------------------------------------------------------------
+# Runtime configuration - populated by main() from CLI args.
+# _get_client() consults this dict first, then falls back to env vars.
+# ---------------------------------------------------------------------------
+
+_config: dict[str, str | None] = {
+    "email": None,
+    "password": None,
+    "tokenstore": None,
+}
 
 # ---------------------------------------------------------------------------
 # Singleton Garmin client - initialised lazily on first tool call
@@ -70,23 +108,32 @@ _client: Garmin | None = None
 def _get_client() -> Garmin:
     """Return an authenticated :class:`~garminconnect.Garmin` instance.
 
-    The client is created once and reused for subsequent calls.  Authentication
-    prefers stored tokens; if those are missing it falls back to email/password
-    credentials from environment variables.
+    The client is created once and reused for subsequent calls.
+
+    Credential resolution order:
+
+    1. CLI arguments stored in ``_config`` (populated by :func:`main`).
+    2. Environment variables ``GARMIN_EMAIL`` / ``GARMIN_PASSWORD`` /
+       ``GARMINTOKENS``.
+    3. Token-file-only login when no credentials are available.
 
     Raises
     ------
     GarminConnectAuthenticationError
-        If neither tokens nor credentials are available.
+        If authentication fails.
 
     """
     global _client  # noqa: PLW0603
     if _client is not None:
         return _client
 
-    tokenstore = os.getenv("GARMINTOKENS", "~/.garminconnect")
-    email = os.getenv("GARMIN_EMAIL")
-    password = os.getenv("GARMIN_PASSWORD")
+    email = _config["email"] or os.getenv("GARMIN_EMAIL")
+    password = _config["password"] or os.getenv("GARMIN_PASSWORD")
+    tokenstore = (
+        _config["tokenstore"]
+        or os.getenv("GARMINTOKENS")
+        or "~/.garminconnect"
+    )
 
     client = Garmin(email=email, password=password)
     client.login(tokenstore)
@@ -1254,5 +1301,69 @@ def request_reload(date: str) -> str:
 # Entry point
 # ---------------------------------------------------------------------------
 
+
+def main() -> None:
+    """CLI entry point for the Garmin Connect MCP server.
+
+    Parses command-line arguments so that credentials can be supplied directly
+    in MCP client startup configurations (e.g. Claude Desktop ``args`` array)
+    without requiring environment variables to be set separately.
+
+    Examples
+    --------
+    Token-store only (default path)::
+
+        garminconnect-mcp
+
+    Explicit token store path::
+
+        garminconnect-mcp --tokenstore /home/user/.garminconnect
+
+    Email + password (tokens are not required)::
+
+        garminconnect-mcp --email user@example.com --password secret
+
+    """
+    parser = argparse.ArgumentParser(
+        prog="garminconnect-mcp",
+        description="Garmin Connect MCP server - exposes Garmin Connect as MCP tools.",
+    )
+    parser.add_argument(
+        "--email",
+        metavar="EMAIL",
+        default=None,
+        help="Garmin Connect account e-mail address.",
+    )
+    parser.add_argument(
+        "--password",
+        metavar="PASSWORD",
+        default=None,
+        help="Garmin Connect account password.",
+    )
+    parser.add_argument(
+        "--tokenstore",
+        metavar="PATH",
+        default=None,
+        help=(
+            "Directory containing stored OAuth tokens "
+            "(default: ~/.garminconnect or GARMINTOKENS env var)."
+        ),
+    )
+    parser.add_argument(
+        "--transport",
+        choices=["stdio", "sse"],
+        default="stdio",
+        help="MCP transport to use (default: stdio).",
+    )
+    args = parser.parse_args()
+
+    # Populate the module-level config so _get_client() picks up CLI values.
+    _config["email"] = args.email
+    _config["password"] = args.password
+    _config["tokenstore"] = args.tokenstore
+
+    mcp.run(transport=args.transport)
+
+
 if __name__ == "__main__":
-    mcp.run()
+    main()

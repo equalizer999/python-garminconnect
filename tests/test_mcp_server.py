@@ -49,11 +49,14 @@ def _make_mock_client(**method_return_values: Any) -> MagicMock:
 
 @pytest.fixture(autouse=True)
 def reset_client():
-    """Reset the module-level singleton between tests."""
-    original = mcp_mod._client  # noqa: SLF001
+    """Reset the module-level singleton and _config between tests."""
+    original_client = mcp_mod._client  # noqa: SLF001
+    original_config = mcp_mod._config.copy()  # noqa: SLF001
     mcp_mod._client = None  # noqa: SLF001
+    mcp_mod._config.update({"email": None, "password": None, "tokenstore": None})  # noqa: SLF001
     yield
-    mcp_mod._client = original  # noqa: SLF001
+    mcp_mod._client = original_client  # noqa: SLF001
+    mcp_mod._config.update(original_config)  # noqa: SLF001
 
 
 @pytest.fixture()
@@ -116,8 +119,107 @@ class TestGetClient:
             email="user@example.com", password="secret"
         )
 
+    def test_cli_config_takes_priority_over_env(self, monkeypatch, tmp_path):
+        """Credentials in ``_config`` (from CLI args) override environment variables."""
+        monkeypatch.setenv("GARMIN_EMAIL", "env@example.com")
+        monkeypatch.setenv("GARMIN_PASSWORD", "env_secret")
+        monkeypatch.setenv("GARMINTOKENS", str(tmp_path))
+
+        # Simulate values written by main() after parsing CLI args.
+        mcp_mod._config["email"] = "cli@example.com"  # noqa: SLF001
+        mcp_mod._config["password"] = "cli_secret"  # noqa: SLF001
+        mcp_mod._config["tokenstore"] = str(tmp_path)  # noqa: SLF001
+
+        mock = MagicMock()
+        mock.login.return_value = (None, None)
+
+        with patch("garminconnect.mcp_server.Garmin", return_value=mock) as garmin_cls:
+            mcp_mod._client = None  # noqa: SLF001
+            mcp_mod._get_client()
+
+        garmin_cls.assert_called_once_with(
+            email="cli@example.com", password="cli_secret"
+        )
+        mock.login.assert_called_once_with(str(tmp_path))
+
+    def test_cli_tokenstore_overrides_env(self, monkeypatch, tmp_path):
+        """``_config['tokenstore']`` overrides the ``GARMINTOKENS`` env var."""
+        cli_tokens = tmp_path / "cli_tokens"
+        cli_tokens.mkdir()
+        env_tokens = tmp_path / "env_tokens"
+        env_tokens.mkdir()
+
+        monkeypatch.setenv("GARMINTOKENS", str(env_tokens))
+        monkeypatch.delenv("GARMIN_EMAIL", raising=False)
+        monkeypatch.delenv("GARMIN_PASSWORD", raising=False)
+
+        mcp_mod._config["tokenstore"] = str(cli_tokens)  # noqa: SLF001
+
+        mock = MagicMock()
+        with patch("garminconnect.mcp_server.Garmin", return_value=mock):
+            mcp_mod._client = None  # noqa: SLF001
+            mcp_mod._get_client()
+
+        mock.login.assert_called_once_with(str(cli_tokens))
+
 
 # ===========================================================================
+# main() / CLI argument parsing tests
+# ===========================================================================
+
+
+class TestMain:
+    """Tests for the CLI entry-point function."""
+
+    def test_main_sets_config_from_args(self, monkeypatch):
+        """``main()`` populates ``_config`` from CLI arguments."""
+        monkeypatch.setattr(
+            "sys.argv",
+            [
+                "garminconnect-mcp",
+                "--email", "test@example.com",
+                "--password", "testpass",
+                "--tokenstore", "/tmp/tokens",
+            ],
+        )
+
+        with patch.object(mcp_mod.mcp, "run"):
+            mcp_mod.main()
+
+        assert mcp_mod._config["email"] == "test@example.com"  # noqa: SLF001
+        assert mcp_mod._config["password"] == "testpass"  # noqa: SLF001
+        assert mcp_mod._config["tokenstore"] == "/tmp/tokens"  # noqa: SLF001
+
+    def test_main_defaults_when_no_args(self, monkeypatch):
+        """``main()`` leaves ``_config`` values as ``None`` when no CLI args given."""
+        monkeypatch.setattr("sys.argv", ["garminconnect-mcp"])
+
+        with patch.object(mcp_mod.mcp, "run"):
+            mcp_mod.main()
+
+        assert mcp_mod._config["email"] is None  # noqa: SLF001
+        assert mcp_mod._config["password"] is None  # noqa: SLF001
+        assert mcp_mod._config["tokenstore"] is None  # noqa: SLF001
+
+    def test_main_passes_transport_to_run(self, monkeypatch):
+        """``main()`` forwards ``--transport`` to ``mcp.run()``."""
+        monkeypatch.setattr("sys.argv", ["garminconnect-mcp", "--transport", "sse"])
+
+        with patch.object(mcp_mod.mcp, "run") as mock_run:
+            mcp_mod.main()
+
+        mock_run.assert_called_once_with(transport="sse")
+
+    def test_main_default_transport_is_stdio(self, monkeypatch):
+        """Default transport is ``stdio``."""
+        monkeypatch.setattr("sys.argv", ["garminconnect-mcp"])
+
+        with patch.object(mcp_mod.mcp, "run") as mock_run:
+            mcp_mod.main()
+
+        mock_run.assert_called_once_with(transport="stdio")
+
+
 # _call error handling tests
 # ===========================================================================
 
