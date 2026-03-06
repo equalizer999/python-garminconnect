@@ -1,0 +1,118 @@
+name: Daily Activity Sync
+
+on:
+  schedule:
+    # Run at 06:00 UTC every day to capture the previous day's activities
+    # across all timezones (UTC-12 to UTC+14).
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "Date to fetch activities for (YYYY-MM-DD, defaults to yesterday)"
+        required: false
+        type: string
+        default: ""
+      activity_type:
+        description: "Activity type to sync"
+        required: false
+        type: choice
+        default: running
+        options:
+          - running
+          - cycling
+          - swimming
+          - multi_sport
+          - fitness_equipment
+          - hiking
+          - walking
+          - other
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install "garth>=0.5.17,<0.6.0" requests
+          pip install -e .
+
+      - name: Resolve target date and activity type
+        id: config
+        run: |
+          # Determine the target date
+          if [ -n "${{ inputs.date }}" ]; then
+            TARGET_DATE="${{ inputs.date }}"
+          else
+            TARGET_DATE=$(python3 -c "from datetime import date, timedelta; print(date.today() - timedelta(days=1))")
+          fi
+
+          # Determine the activity type (default to running for scheduled runs)
+          if [ -n "${{ inputs.activity_type }}" ]; then
+            ACTIVITY_TYPE="${{ inputs.activity_type }}"
+          else
+            ACTIVITY_TYPE="running"
+          fi
+
+          YEAR="${TARGET_DATE:0:4}"
+          OUTPUT_FILE="activities/${YEAR}/${TARGET_DATE}_${ACTIVITY_TYPE}.json"
+
+          echo "target_date=${TARGET_DATE}" >> "$GITHUB_OUTPUT"
+          echo "activity_type=${ACTIVITY_TYPE}" >> "$GITHUB_OUTPUT"
+          echo "year=${YEAR}" >> "$GITHUB_OUTPUT"
+          echo "output_file=${OUTPUT_FILE}" >> "$GITHUB_OUTPUT"
+
+      - name: Export activities to JSON
+        id: export
+        env:
+          GARMINTOKENS: ${{ secrets.GARMINTOKENS }}
+        run: |
+          TARGET_DATE="${{ steps.config.outputs.target_date }}"
+          ACTIVITY_TYPE="${{ steps.config.outputs.activity_type }}"
+          OUTPUT_FILE="${{ steps.config.outputs.output_file }}"
+
+          echo "Fetching '${ACTIVITY_TYPE}' activities for ${TARGET_DATE} ..."
+          python export_running_data.py \
+            --start-date "${TARGET_DATE}" \
+            --end-date "${TARGET_DATE}" \
+            --activity-type "${ACTIVITY_TYPE}" \
+            --output "${OUTPUT_FILE}"
+
+          if [ -f "${OUTPUT_FILE}" ]; then
+            echo "file_created=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "file_created=false" >> "$GITHUB_OUTPUT"
+            echo "No activities found for ${TARGET_DATE}. Nothing to commit."
+          fi
+
+      - name: Commit and push new activity data
+        if: steps.export.outputs.file_created == 'true'
+        run: |
+          TARGET_DATE="${{ steps.config.outputs.target_date }}"
+          ACTIVITY_TYPE="${{ steps.config.outputs.activity_type }}"
+          OUTPUT_FILE="${{ steps.config.outputs.output_file }}"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git add "${OUTPUT_FILE}"
+
+          # Only commit if there is something staged
+          if git diff --cached --quiet; then
+            echo "No changes to commit (activities file already up to date)."
+          else
+            git commit -m "chore: add ${ACTIVITY_TYPE} activities for ${TARGET_DATE}"
+            git push
+            echo "Committed and pushed ${OUTPUT_FILE}"
+          fi
